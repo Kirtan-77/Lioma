@@ -210,3 +210,43 @@ class AuditLogOut(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class AgeingBuckets(BaseModel):
+    days_0_2: int
+    days_3_7: int
+    days_8_15: int
+    days_16_plus: int
+
+
+class DashboardSummary(BaseModel):
+    total: int
+    pending: int
+    completed: int
+    rejected: int
+    by_status: dict[str, int]
+    ageing: AgeingBuckets
+    sla_days: int
+    sla_breached: int
+    avg_turnaround_hours: float | None = None
+    completed_within_sla_pct: float | None = None
+
+
+class CentreStats(BaseModel):
+    centre_id: int
+    name: str
+    code: str
+    city: str
+    total: int
+    pending: int
+    completed: int
+    rejected: int
+    sla_breached: int
+
+
+class TechnicianStats(BaseModel):
+    technician_id: int
+    full_name: str
+    service_centre_id: int | None = None
+    open_count: int
+    completed_count: int
+    avg_turnaround_hours: float | None = None

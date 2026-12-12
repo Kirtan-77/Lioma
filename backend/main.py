@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from datetime import date, datetime, timedelta, timezone
 from database import get_db
 from deps import get_current_user, require_roles
@@ -8,6 +9,7 @@ from security import hash_password, verify_password, create_access_token, SECRET
 from dateutil.relativedelta import relativedelta
 from audit import add_audit
 from sms import send_sms
+from fastapi.middleware.cors import CORSMiddleware
 
 import models
 import schemas
@@ -16,6 +18,13 @@ import hmac
 import secrets
 
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 @app.get("/")
 def home():
@@ -703,3 +712,170 @@ def list_audit_logs(
     if entity_id:
         query = query.filter(models.AuditLog.entity_id == entity_id)
     return query.order_by(models.AuditLog.id.desc()).limit(min(limit, 500)).all()
+
+SLA_DAYS = 3
+OPEN_STATUSES = ("New", "Assigned", "In Progress")
+DONE_STATUSES = ("Completed", "Closed")
+ALL_STATUSES = ("New", "Assigned", "In Progress", "Completed", "Closed", "Rejected")
+
+
+def completion_times(db: Session):
+    return (
+        db.query(
+            models.ComplaintHistory.complaint_id.label("complaint_id"),
+            func.min(models.ComplaintHistory.created_at).label("completed_at"),
+        )
+        .filter(models.ComplaintHistory.to_status == "Completed")
+        .group_by(models.ComplaintHistory.complaint_id)
+        .subquery()
+    )
+
+
+def hours_or_none(value):
+    return round(float(value), 1) if value is not None else None
+
+@app.get("/dashboard/summary", response_model=schemas.DashboardSummary)
+def dashboard_summary(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*COMPLAINT_ROLES)),
+):
+    c = models.Complaint
+    now = datetime.now(timezone.utc)
+
+    rows = (
+        scoped_complaints(db, current_user)
+        .with_entities(c.status, func.count(c.id))
+        .group_by(c.status)
+        .all()
+    )
+    by_status = {name: 0 for name in ALL_STATUSES}
+    by_status.update(dict(rows))
+
+    open_q = scoped_complaints(db, current_user).filter(c.status.in_(OPEN_STATUSES))
+    cut3 = now - timedelta(days=3)
+    cut8 = now - timedelta(days=8)
+    cut16 = now - timedelta(days=16)
+    buckets = open_q.with_entities(
+        func.count(c.id).filter(c.created_at > cut3),
+        func.count(c.id).filter(c.created_at <= cut3, c.created_at > cut8),
+        func.count(c.id).filter(c.created_at <= cut8, c.created_at > cut16),
+        func.count(c.id).filter(c.created_at <= cut16),
+    ).one()
+    sla_breached = open_q.filter(c.created_at <= now - timedelta(days=SLA_DAYS)).count()
+
+    done_at = completion_times(db)
+    done_q = scoped_complaints(db, current_user).join(done_at, done_at.c.complaint_id == c.id)
+    avg_hours = done_q.with_entities(
+        func.avg(func.extract("epoch", done_at.c.completed_at - c.created_at)) / 3600
+    ).scalar()
+    done_total = done_q.with_entities(func.count(c.id)).scalar()
+    within_sla = (
+        done_q.filter(done_at.c.completed_at <= c.created_at + timedelta(days=SLA_DAYS))
+        .with_entities(func.count(c.id))
+        .scalar()
+    )
+
+    return schemas.DashboardSummary(
+        total=sum(by_status.values()),
+        pending=sum(by_status[s] for s in OPEN_STATUSES),
+        completed=sum(by_status[s] for s in DONE_STATUSES),
+        rejected=by_status["Rejected"],
+        by_status=by_status,
+        ageing=schemas.AgeingBuckets(
+            days_0_2=buckets[0],
+            days_3_7=buckets[1],
+            days_8_15=buckets[2],
+            days_16_plus=buckets[3],
+        ),
+        sla_days=SLA_DAYS,
+        sla_breached=sla_breached,
+        avg_turnaround_hours=hours_or_none(avg_hours),
+        completed_within_sla_pct=round(100 * within_sla / done_total, 1) if done_total else None,
+    )
+
+
+@app.get("/dashboard/centres", response_model=list[schemas.CentreStats])
+def dashboard_centres(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*ADMIN_ROLES)),
+):
+    c = models.Complaint
+    sc = models.ServiceCentre
+    sla_cutoff = datetime.now(timezone.utc) - timedelta(days=SLA_DAYS)
+    rows = (
+        db.query(
+            sc.id, sc.name, sc.code, sc.city,
+            func.count(c.id),
+            func.count(c.id).filter(c.status.in_(OPEN_STATUSES)),
+            func.count(c.id).filter(c.status.in_(DONE_STATUSES)),
+            func.count(c.id).filter(c.status == "Rejected"),
+            func.count(c.id).filter(c.status.in_(OPEN_STATUSES), c.created_at <= sla_cutoff),
+        )
+        .outerjoin(c, c.service_centre_id == sc.id)
+        .group_by(sc.id)
+        .order_by(sc.id)
+        .all()
+    )
+    return [
+        schemas.CentreStats(
+            centre_id=r[0], name=r[1], code=r[2], city=r[3],
+            total=r[4], pending=r[5], completed=r[6], rejected=r[7], sla_breached=r[8],
+        )
+        for r in rows
+    ]
+
+
+@app.get("/dashboard/technicians", response_model=list[schemas.TechnicianStats])
+def dashboard_technicians(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        require_roles("Super Admin", "System Admin", "Service Centre Admin")
+    ),
+):
+    c = models.Complaint
+    query = (
+        db.query(models.User)
+        .join(models.Role, models.Role.id == models.User.role_id)
+        .filter(models.Role.name == "Technician", models.User.is_active == True)
+    )
+    if current_user.role.name == "Service Centre Admin":
+        query = query.filter(models.User.service_centre_id == current_user.service_centre_id)
+    technicians = query.order_by(models.User.id).all()
+    ids = [t.id for t in technicians]
+    if not ids:
+        return []
+
+    counts = {
+        r[0]: (r[1], r[2])
+        for r in db.query(
+            c.technician_id,
+            func.count(c.id).filter(c.status.in_(OPEN_STATUSES)),
+            func.count(c.id).filter(c.status.in_(DONE_STATUSES)),
+        )
+        .filter(c.technician_id.in_(ids))
+        .group_by(c.technician_id)
+        .all()
+    }
+    done_at = completion_times(db)
+    averages = {
+        r[0]: r[1]
+        for r in db.query(
+            c.technician_id,
+            func.avg(func.extract("epoch", done_at.c.completed_at - c.created_at)) / 3600,
+        )
+        .join(done_at, done_at.c.complaint_id == c.id)
+        .filter(c.technician_id.in_(ids))
+        .group_by(c.technician_id)
+        .all()
+    }
+    return [
+        schemas.TechnicianStats(
+            technician_id=t.id,
+            full_name=t.full_name,
+            service_centre_id=t.service_centre_id,
+            open_count=counts.get(t.id, (0, 0))[0],
+            completed_count=counts.get(t.id, (0, 0))[1],
+            avg_turnaround_hours=hours_or_none(averages.get(t.id)),
+        )
+        for t in technicians
+    ]
