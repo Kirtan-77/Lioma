@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict, EmailStr
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from datetime import date
 
 
 class UserCreate(BaseModel):
@@ -54,3 +55,45 @@ class ServiceCentreOut(BaseModel):
     is_active: bool
 
     model_config = ConfigDict(from_attributes=True)
+
+class ProductCreate(BaseModel):
+    name: str
+    model_number: str
+    category: str
+    warranty_months: int = Field(default=12, ge=0, le=120)
+
+
+class ProductOut(BaseModel):
+    id: int
+    name: str
+    model_number: str
+    category: str
+    warranty_months: int
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SerialCreate(BaseModel):
+    serial_number: str = Field(min_length=5, max_length=50)
+    product_id: int
+    dealer_id: int | None = None
+    purchase_date: date | None = None
+
+
+class SerialPurchase(BaseModel):
+    purchase_date: date
+    dealer_id: int | None = None
+
+
+class SerialOut(BaseModel):
+    id: int
+    serial_number: str
+    product: ProductOut
+    dealer_id: int | None = None
+    purchase_date: date | None = None
+    warranty_start: date | None = None
+    warranty_end: date | None = None
+    warranty_status: str
+
+    model_config = ConfigDict(from_attributes=True) 

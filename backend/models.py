@@ -1,6 +1,9 @@
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey
 from sqlalchemy.sql import func
 from database import Base
+from datetime import date
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Date, ForeignKey
+from sqlalchemy.orm import relationship
 
 
 class Role(Base):
@@ -36,3 +39,35 @@ class ServiceCentre(Base):
     phone = Column(String(15))
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(120), nullable=False)
+    model_number = Column(String(60), unique=True, nullable=False)
+    category = Column(String(60), nullable=False)
+    warranty_months = Column(Integer, nullable=False, default=12)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProductSerial(Base):
+    __tablename__ = "product_serials"
+
+    id = Column(Integer, primary_key=True)
+    serial_number = Column(String(50), unique=True, nullable=False)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    dealer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    purchase_date = Column(Date, nullable=True)
+    warranty_start = Column(Date, nullable=True)
+    warranty_end = Column(Date, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    product = relationship("Product")
+
+    @property
+    def warranty_status(self):
+        if not self.warranty_end:
+            return "Not activated"
+        return "In warranty" if date.today() <= self.warranty_end else "Expired"

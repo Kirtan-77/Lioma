@@ -7,6 +7,7 @@ import schemas
 from database import get_db
 from deps import get_current_user, require_roles
 from security import hash_password, verify_password, create_access_token
+from dateutil.relativedelta import relativedelta
 
 app = FastAPI()
 
@@ -125,4 +126,113 @@ def update_service_centre(
     db.commit()
     db.refresh(centre)
     return centre
+
+def apply_purchase(serial, purchase_date):
+    serial.purchase_date = purchase_date
+    serial.warranty_start = purchase_date
+    serial.warranty_end = purchase_date + relativedelta(months=serial.product.warranty_months)
+
+
+def check_dealer(db, dealer_id):
+    if dealer_id is None:
+        return
+    dealer = (
+        db.query(models.User)
+        .join(models.Role, models.Role.id == models.User.role_id)
+        .filter(models.User.id == dealer_id, models.Role.name == "Dealer/Distributor")
+        .first()
+    )
+    if not dealer:
+        raise HTTPException(status_code=400, detail="Dealer not found")
+
+    @app.post("/products", response_model=schemas.ProductOut)
+def create_product(
+    data: schemas.ProductCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    if db.query(models.Product).filter(models.Product.model_number == data.model_number).first():
+        raise HTTPException(status_code=400, detail="Model number already exists")
+    product = models.Product(**data.model_dump())
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@app.get("/products", response_model=list[schemas.ProductOut])
+def list_products(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    return db.query(models.Product).order_by(models.Product.id).all()
+
+
+@app.post("/serials", response_model=schemas.SerialOut)
+def create_serial(
+    data: schemas.SerialCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    serial_no = data.serial_number.strip().upper()
+    if db.query(models.ProductSerial).filter(models.ProductSerial.serial_number == serial_no).first():
+        raise HTTPException(status_code=400, detail="Serial number already registered")
+    product = db.query(models.Product).filter(models.Product.id == data.product_id).first()
+    if not product:
+        raise HTTPException(status_code=400, detail="Product not found")
+    check_dealer(db, data.dealer_id)
+
+    serial = models.ProductSerial(
+        serial_number=serial_no,
+        product_id=data.product_id,
+        dealer_id=data.dealer_id,
+    )
+    db.add(serial)
+    db.flush()
+    if data.purchase_date:
+        apply_purchase(serial, data.purchase_date)
+    db.commit()
+    db.refresh(serial)
+    return serial
+
+
+@app.get("/serials/{serial_number}", response_model=schemas.SerialOut)
+def get_serial(
+    serial_number: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        require_roles("Super Admin", "System Admin", "Service Centre Admin", "Technician")
+    ),
+):
+    serial = (
+        db.query(models.ProductSerial)
+        .filter(models.ProductSerial.serial_number == serial_number.strip().upper())
+        .first()
+    )
+    if not serial:
+        raise HTTPException(status_code=404, detail="Serial number not found")
+    return serial
+
+
+@app.put("/serials/{serial_number}/purchase", response_model=schemas.SerialOut)
+def set_purchase(
+    serial_number: str,
+    data: schemas.SerialPurchase,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    serial = (
+        db.query(models.ProductSerial)
+        .filter(models.ProductSerial.serial_number == serial_number.strip().upper())
+        .first()
+    )
+    if not serial:
+        raise HTTPException(status_code=404, detail="Serial number not found")
+    check_dealer(db, data.dealer_id)
+    if data.dealer_id is not None:
+        serial.dealer_id = data.dealer_id
+    apply_purchase(serial, data.purchase_date)
+    db.commit()
+    db.refresh(serial)
+    return serial
 
