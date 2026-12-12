@@ -1,6 +1,8 @@
 from pydantic import BaseModel, ConfigDict, EmailStr
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from datetime import date
+from datetime import date, datetime
+from typing import Literal
 
 
 class UserCreate(BaseModel):
@@ -91,9 +93,99 @@ class SerialOut(BaseModel):
     serial_number: str
     product: ProductOut
     dealer_id: int | None = None
+    customer_id: int | None = None
     purchase_date: date | None = None
     warranty_start: date | None = None
     warranty_end: date | None = None
     warranty_status: str
 
     model_config = ConfigDict(from_attributes=True) 
+
+class CustomerCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=100)
+    mobile: str = Field(pattern=r"^[6-9]\d{9}$")
+    alt_mobile: str | None = Field(default=None, pattern=r"^[6-9]\d{9}$")
+    email: EmailStr | None = None
+    address: str
+    city: str
+    state: str
+    pincode: str = Field(pattern=r"^\d{6}$")
+
+
+class CustomerUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=100)
+    alt_mobile: str | None = Field(default=None, pattern=r"^[6-9]\d{9}$")
+    email: EmailStr | None = None
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    pincode: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+class CustomerOut(BaseModel):
+    id: int
+    full_name: str
+    mobile: str
+    alt_mobile: str | None = None
+    email: str | None = None
+    address: str
+    city: str
+    state: str
+    pincode: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CustomerDetailOut(CustomerOut):
+    serials: list[SerialOut] = []
+
+
+class SerialCustomerLink(BaseModel):
+    customer_id: int
+
+class ComplaintCreate(BaseModel):
+    customer_id: int
+    serial_number: str
+    issue_description: str = Field(min_length=5, max_length=1000)
+    service_centre_id: int | None = None
+
+
+class ComplaintAssign(BaseModel):
+    technician_id: int
+
+
+class ComplaintProgress(BaseModel):
+    status: Literal["In Progress", "Completed", "Closed"] | None = None
+    service_notes: str | None = Field(default=None, max_length=2000)
+    visit_date: date | None = None
+    customer_remarks: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ComplaintOut(BaseModel):
+    id: int
+    complaint_number: str
+    status: str
+    warranty_status: str
+    issue_description: str
+    service_centre_id: int
+    technician_id: int | None = None
+    service_notes: str | None = None
+    visit_date: date | None = None
+    customer_remarks: str | None = None
+    created_at: datetime
+    customer: CustomerOut
+    serial: SerialOut
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ComplaintHistoryOut(BaseModel):
+    id: int
+    from_status: str | None = None
+    to_status: str
+    changed_by: int
+    note: str | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

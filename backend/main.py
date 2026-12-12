@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-
+from datetime import date
 import models
 import schemas
 from database import get_db
@@ -145,7 +145,7 @@ def check_dealer(db, dealer_id):
     if not dealer:
         raise HTTPException(status_code=400, detail="Dealer not found")
 
-    @app.post("/products", response_model=schemas.ProductOut)
+@app.post("/products", response_model=schemas.ProductOut)
 def create_product(
     data: schemas.ProductCreate,
     db: Session = Depends(get_db),
@@ -236,3 +236,286 @@ def set_purchase(
     db.refresh(serial)
     return serial
 
+CUSTOMER_ROLES = ("Super Admin", "System Admin", "Service Centre Admin", "Technician")
+
+
+@app.post("/customers", response_model=schemas.CustomerOut)
+def create_customer(
+    data: schemas.CustomerCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*CUSTOMER_ROLES)),
+):
+    if db.query(models.Customer).filter(models.Customer.mobile == data.mobile).first():
+        raise HTTPException(status_code=400, detail="Customer with this mobile already exists")
+    customer = models.Customer(**data.model_dump(), created_by=current_user.id)
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@app.get("/customers/search", response_model=list[schemas.CustomerOut])
+def search_customers(
+    mobile: str | None = None,
+    serial: str | None = None,
+    name: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*CUSTOMER_ROLES)),
+):
+    if not (mobile or serial or name):
+        raise HTTPException(status_code=400, detail="Give at least one of mobile, serial or name")
+
+    query = db.query(models.Customer)
+    if mobile:
+        query = query.filter(models.Customer.mobile.contains(mobile.strip(), autoescape=True))
+    if name:
+        query = query.filter(models.Customer.full_name.icontains(name.strip(), autoescape=True))
+    if serial:
+        query = query.join(
+            models.ProductSerial, models.ProductSerial.customer_id == models.Customer.id
+        ).filter(models.ProductSerial.serial_number == serial.strip().upper())
+    return query.order_by(models.Customer.id).limit(50).all()
+
+
+@app.get("/customers/{customer_id}", response_model=schemas.CustomerDetailOut)
+def get_customer(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*CUSTOMER_ROLES)),
+):
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return customer
+
+
+@app.put("/customers/{customer_id}", response_model=schemas.CustomerOut)
+def update_customer(
+    customer_id: int,
+    data: schemas.CustomerUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*CUSTOMER_ROLES)),
+):
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(customer, field, value)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@app.put("/serials/{serial_number}/customer", response_model=schemas.SerialOut)
+def link_serial_to_customer(
+    serial_number: str,
+    data: schemas.SerialCustomerLink,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        require_roles("Super Admin", "System Admin", "Service Centre Admin")
+    ),
+):
+    serial = (
+        db.query(models.ProductSerial)
+        .filter(models.ProductSerial.serial_number == serial_number.strip().upper())
+        .first()
+    )
+    if not serial:
+        raise HTTPException(status_code=404, detail="Serial number not found")
+    customer = db.query(models.Customer).filter(models.Customer.id == data.customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=400, detail="Customer not found")
+    if serial.customer_id and serial.customer_id != customer.id:
+        raise HTTPException(status_code=400, detail="Serial already linked to another customer")
+    serial.customer_id = customer.id
+    db.commit()
+    db.refresh(serial)
+    return serial
+
+ADMIN_ROLES = ("Super Admin", "System Admin")
+COMPLAINT_ROLES = ("Super Admin", "System Admin", "Service Centre Admin", "Technician")
+
+TECHNICIAN_MOVES = {("Assigned", "In Progress"), ("In Progress", "Completed")}
+ALL_MOVES = TECHNICIAN_MOVES | {("Completed", "Closed"), ("Completed", "In Progress")}
+
+
+def scoped_complaints(db: Session, user: models.User):
+    query = db.query(models.Complaint)
+    role = user.role.name
+    if role in ADMIN_ROLES:
+        return query
+    if role == "Service Centre Admin":
+        return query.filter(models.Complaint.service_centre_id == user.service_centre_id)
+    return query.filter(models.Complaint.technician_id == user.id)
+
+
+def get_complaint_or_404(db: Session, user: models.User, complaint_id: int):
+    complaint = scoped_complaints(db, user).filter(models.Complaint.id == complaint_id).first()
+    if not complaint:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    return complaint
+
+
+def add_history(db: Session, complaint, from_status, to_status, user, note=None):
+    db.add(models.ComplaintHistory(
+        complaint_id=complaint.id,
+        from_status=from_status,
+        to_status=to_status,
+        changed_by=user.id,
+        note=note,
+    ))
+
+@app.post("/complaints", response_model=schemas.ComplaintOut)
+def create_complaint(
+    data: schemas.ComplaintCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        require_roles("Super Admin", "System Admin", "Service Centre Admin")
+    ),
+):
+    if current_user.role.name == "Service Centre Admin":
+        centre_id = current_user.service_centre_id
+    else:
+        centre_id = data.service_centre_id
+        if not centre_id:
+            raise HTTPException(status_code=400, detail="service_centre_id is required")
+
+    centre = db.query(models.ServiceCentre).filter(
+        models.ServiceCentre.id == centre_id,
+        models.ServiceCentre.is_active == True,
+    ).first()
+    if not centre:
+        raise HTTPException(status_code=400, detail="Service centre not found or inactive")
+
+    customer = db.query(models.Customer).filter(models.Customer.id == data.customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=400, detail="Customer not found")
+
+    serial = db.query(models.ProductSerial).filter(
+        models.ProductSerial.serial_number == data.serial_number.strip().upper()
+    ).first()
+    if not serial:
+        raise HTTPException(status_code=400, detail="Serial number not found")
+    if serial.customer_id != customer.id:
+        raise HTTPException(status_code=400, detail="Serial is not linked to this customer. Link it first.")
+
+    complaint = models.Complaint(
+        customer_id=customer.id,
+        serial_id=serial.id,
+        service_centre_id=centre.id,
+        issue_description=data.issue_description,
+        warranty_status=serial.warranty_status,
+        created_by=current_user.id,
+    )
+    db.add(complaint)
+    db.flush()
+    complaint.complaint_number = f"LCR-{date.today().year}-{complaint.id:06d}"
+    add_history(db, complaint, None, "New", current_user, "Complaint registered")
+    db.commit()
+    db.refresh(complaint)
+    return complaint
+
+
+@app.get("/complaints", response_model=list[schemas.ComplaintOut])
+def list_complaints(
+    status: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*COMPLAINT_ROLES)),
+):
+    query = scoped_complaints(db, current_user)
+    if status:
+        query = query.filter(models.Complaint.status == status)
+    return query.order_by(models.Complaint.id.desc()).limit(100).all()
+
+
+@app.get("/complaints/{complaint_id}", response_model=schemas.ComplaintOut)
+def get_complaint(
+    complaint_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*COMPLAINT_ROLES)),
+):
+    return get_complaint_or_404(db, current_user, complaint_id)
+
+
+@app.get("/complaints/{complaint_id}/history", response_model=list[schemas.ComplaintHistoryOut])
+def complaint_history(
+    complaint_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*COMPLAINT_ROLES)),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    return (
+        db.query(models.ComplaintHistory)
+        .filter(models.ComplaintHistory.complaint_id == complaint.id)
+        .order_by(models.ComplaintHistory.id)
+        .all()
+    )
+
+
+@app.put("/complaints/{complaint_id}/assign", response_model=schemas.ComplaintOut)
+def assign_technician(
+    complaint_id: int,
+    data: schemas.ComplaintAssign,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        require_roles("Super Admin", "System Admin", "Service Centre Admin")
+    ),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    if complaint.status not in ("New", "Assigned"):
+        raise HTTPException(status_code=400, detail="Technician can be assigned only while complaint is New or Assigned")
+
+    technician = (
+        db.query(models.User)
+        .join(models.Role, models.Role.id == models.User.role_id)
+        .filter(
+            models.User.id == data.technician_id,
+            models.Role.name == "Technician",
+            models.User.is_active == True,
+            models.User.service_centre_id == complaint.service_centre_id,
+        )
+        .first()
+    )
+    if not technician:
+        raise HTTPException(status_code=400, detail="Technician not found in this service centre")
+
+    old_status = complaint.status
+    complaint.technician_id = technician.id
+    complaint.status = "Assigned"
+    add_history(db, complaint, old_status, "Assigned", current_user, f"Assigned to {technician.full_name}")
+    db.commit()
+    db.refresh(complaint)
+    return complaint
+
+
+@app.put("/complaints/{complaint_id}/progress", response_model=schemas.ComplaintOut)
+def update_progress(
+    complaint_id: int,
+    data: schemas.ComplaintProgress,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*COMPLAINT_ROLES)),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    if complaint.status in ("Closed", "Rejected"):
+        raise HTTPException(status_code=400, detail="Closed or rejected complaints cannot be edited")
+
+    if data.service_notes is not None:
+        complaint.service_notes = data.service_notes
+    if data.visit_date is not None:
+        complaint.visit_date = data.visit_date
+    if data.customer_remarks is not None:
+        complaint.customer_remarks = data.customer_remarks
+
+    if data.status:
+        moves = TECHNICIAN_MOVES if current_user.role.name == "Technician" else ALL_MOVES
+        if (complaint.status, data.status) not in moves:
+            raise HTTPException(status_code=400, detail=f"Cannot move from {complaint.status} to {data.status}")
+        if data.status == "Completed" and not complaint.service_notes:
+            raise HTTPException(status_code=400, detail="Service notes are required before completing")
+        old_status = complaint.status
+        complaint.status = data.status
+        add_history(db, complaint, old_status, data.status, current_user, data.note)
+
+    db.commit()
+    db.refresh(complaint)
+    return complaint
