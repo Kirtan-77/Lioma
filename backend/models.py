@@ -125,3 +125,41 @@ class ComplaintHistory(Base):
     changed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     note = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+class OtpRecord(Base):
+    __tablename__ = "otp_records"
+
+    id = Column(Integer, primary_key=True)
+    complaint_id = Column(Integer, ForeignKey("complaints.id"), nullable=False)
+    purpose = Column(String(30), nullable=False)
+    mobile = Column(String(10), nullable=False)
+    otp_hash = Column(String(64), nullable=False)
+    requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    verified_at = Column(DateTime(timezone=True))
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    action = Column(String(50), nullable=False)
+    entity_type = Column(String(30), nullable=False)
+    entity_id = Column(Integer, nullable=True)
+    details = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True)
+    complaint_id = Column(Integer, ForeignKey("complaints.id"), nullable=True)
+    mobile = Column(String(10), nullable=False)
+    event = Column(String(40), nullable=False)
+    message = Column(Text, nullable=False)
+    delivery_status = Column(String(20), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

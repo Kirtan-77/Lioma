@@ -1,13 +1,19 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-from datetime import date
-import models
-import schemas
+from datetime import date, datetime, timedelta, timezone
 from database import get_db
 from deps import get_current_user, require_roles
-from security import hash_password, verify_password, create_access_token
+from security import hash_password, verify_password, create_access_token, SECRET_KEY
 from dateutil.relativedelta import relativedelta
+from audit import add_audit
+from sms import send_sms
+
+import models
+import schemas
+import hashlib
+import hmac
+import secrets
 
 app = FastAPI()
 
@@ -55,6 +61,8 @@ def register(
         service_centre_id=user.service_centre_id,
     )
     db.add(new_user)
+    db.flush()
+    add_audit(db, current_user, "USER_CREATED", "user", new_user.id, f"Role: {new_role.name}")
     db.commit()
     db.refresh(new_user)
     return new_user
@@ -64,8 +72,12 @@ def register(
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.email == form.username).first()
     if not user or not verify_password(form.password, user.password_hash):
+        add_audit(db, user, "LOGIN_FAILED", "user", user.id if user else None, f"Email: {form.username}")
+        db.commit()
         raise HTTPException(status_code=401, detail="Wrong email or password")
     if not user.is_active:
+        add_audit(db, user, "LOGIN_FAILED", "user", user.id if user else None, f"Email: {form.username}")
+        db.commit()
         raise HTTPException(status_code=403, detail="User is disabled")
 
     role = db.query(models.Role).filter(models.Role.id == user.role_id).first()
@@ -86,6 +98,8 @@ def create_service_centre(
         raise HTTPException(status_code=400, detail="Centre code already exists")
     centre = models.ServiceCentre(**data.model_dump())
     db.add(centre)
+    db.flush()
+    add_audit(db, current_user, "CENTRE_CREATED", "service_centre", centre.id, centre.code)
     db.commit()
     db.refresh(centre)
     return centre
@@ -123,6 +137,7 @@ def update_service_centre(
         raise HTTPException(status_code=404, detail="Service centre not found")
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(centre, field, value)
+    add_audit(db, current_user, "CENTRE_UPDATED", "service_centre", centre.id, str(data.model_dump(exclude_unset=True)))
     db.commit()
     db.refresh(centre)
     return centre
@@ -411,6 +426,7 @@ def create_complaint(
     db.flush()
     complaint.complaint_number = f"LCR-{date.today().year}-{complaint.id:06d}"
     add_history(db, complaint, None, "New", current_user, "Complaint registered")
+    add_audit(db, current_user, "COMPLAINT_CREATED", "complaint", complaint.id, complaint.complaint_number)
     db.commit()
     db.refresh(complaint)
     return complaint
@@ -483,6 +499,7 @@ def assign_technician(
     complaint.technician_id = technician.id
     complaint.status = "Assigned"
     add_history(db, complaint, old_status, "Assigned", current_user, f"Assigned to {technician.full_name}")
+    add_audit(db, current_user, "COMPLAINT_ASSIGNED", "complaint", complaint.id, f"Technician {technician.id}")
     db.commit()
     db.refresh(complaint)
     return complaint
@@ -515,7 +532,174 @@ def update_progress(
         old_status = complaint.status
         complaint.status = data.status
         add_history(db, complaint, old_status, data.status, current_user, data.note)
+        add_audit(db, current_user, "STATUS_CHANGED", "complaint", complaint.id, f"{old_status} -> {data.status}")
 
     db.commit()
     db.refresh(complaint)
     return complaint
+OTP_VALID_MINUTES = 10
+OTP_RESEND_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+REJECTABLE = ("New", "Assigned", "In Progress")
+REJECT_ROLES = ("Service Centre Admin", "Technician")
+
+
+def make_otp_hash(complaint_id: int, otp: str) -> str:
+    return hmac.new(
+        SECRET_KEY.encode(), f"{complaint_id}:{otp}".encode(), hashlib.sha256
+    ).hexdigest()
+
+@app.post("/complaints/{complaint_id}/reject/request-otp")
+def request_rejection_otp(
+    complaint_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*REJECT_ROLES)),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    if complaint.status not in REJECTABLE:
+        raise HTTPException(status_code=400, detail=f"A {complaint.status} complaint cannot be rejected")
+
+    now = datetime.now(timezone.utc)
+    last = (
+        db.query(models.OtpRecord)
+        .filter(
+            models.OtpRecord.complaint_id == complaint.id,
+            models.OtpRecord.purpose == "REJECTION",
+            models.OtpRecord.requested_by == current_user.id,
+        )
+        .order_by(models.OtpRecord.id.desc())
+        .first()
+    )
+    if last and (now - last.created_at).total_seconds() < OTP_RESEND_SECONDS:
+        raise HTTPException(status_code=429, detail="Please wait a minute before requesting another OTP")
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(models.OtpRecord(
+        complaint_id=complaint.id,
+        purpose="REJECTION",
+        mobile=complaint.customer.mobile,
+        otp_hash=make_otp_hash(complaint.id, otp),
+        requested_by=current_user.id,
+        expires_at=now + timedelta(minutes=OTP_VALID_MINUTES),
+    ))
+    send_sms(
+        complaint.customer.mobile,
+        f"Lioma: OTP {otp} to reject complaint {complaint.complaint_number}. "
+        f"Valid {OTP_VALID_MINUTES} min. Share it only if you agree.",
+    )
+    add_audit(db, current_user, "OTP_REQUESTED", "complaint", complaint.id, "Rejection OTP sent to customer")
+    db.commit()
+    return {"message": "OTP sent to the customer's registered mobile", "expires_in_minutes": OTP_VALID_MINUTES}
+
+
+@app.post("/complaints/{complaint_id}/reject", response_model=schemas.ComplaintOut)
+def reject_complaint(
+    complaint_id: int,
+    data: schemas.RejectRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*REJECT_ROLES)),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    if complaint.status not in REJECTABLE:
+        raise HTTPException(status_code=400, detail=f"A {complaint.status} complaint cannot be rejected")
+
+    now = datetime.now(timezone.utc)
+    record = (
+        db.query(models.OtpRecord)
+        .filter(
+            models.OtpRecord.complaint_id == complaint.id,
+            models.OtpRecord.purpose == "REJECTION",
+            models.OtpRecord.requested_by == current_user.id,
+            models.OtpRecord.verified_at.is_(None),
+        )
+        .order_by(models.OtpRecord.id.desc())
+        .first()
+    )
+    if not record:
+        raise HTTPException(status_code=400, detail="Request an OTP first")
+    if record.expires_at < now:
+        raise HTTPException(status_code=400, detail="OTP expired. Request a new one")
+    if record.attempts >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(status_code=400, detail="Too many wrong attempts. Request a new OTP")
+
+    if not hmac.compare_digest(record.otp_hash, make_otp_hash(complaint.id, data.otp)):
+        record.attempts += 1
+        add_audit(db, current_user, "OTP_FAILED", "complaint", complaint.id, f"Wrong OTP, attempt {record.attempts}")
+        db.commit()
+        raise HTTPException(status_code=400, detail="Wrong OTP")
+
+    record.verified_at = now
+    old_status = complaint.status
+    complaint.status = "Rejected"
+    add_history(db, complaint, old_status, "Rejected", current_user, data.reason)
+    add_audit(db, current_user, "COMPLAINT_REJECTED", "complaint", complaint.id, f"OTP verified. Reason: {data.reason}")
+
+    message = (
+        f"Lioma: Your complaint {complaint.complaint_number} has been rejected by the "
+        f"service centre. Contact Lioma support if this is a mistake."
+    )
+    delivery = send_sms(complaint.customer.mobile, message)
+    db.add(models.Notification(
+        complaint_id=complaint.id,
+        mobile=complaint.customer.mobile,
+        event="COMPLAINT_REJECTED",
+        message=message,
+        delivery_status=delivery,
+    ))
+    db.commit()
+    db.refresh(complaint)
+    return complaint
+
+
+@app.post("/complaints/{complaint_id}/reopen", response_model=schemas.ComplaintOut)
+def reopen_complaint(
+    complaint_id: int,
+    data: schemas.ReopenRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*ADMIN_ROLES)),
+):
+    complaint = get_complaint_or_404(db, current_user, complaint_id)
+    if complaint.status != "Rejected":
+        raise HTTPException(status_code=400, detail="Only rejected complaints can be reopened")
+
+    if data.service_centre_id and data.service_centre_id != complaint.service_centre_id:
+        centre = db.query(models.ServiceCentre).filter(
+            models.ServiceCentre.id == data.service_centre_id,
+            models.ServiceCentre.is_active == True,
+        ).first()
+        if not centre:
+            raise HTTPException(status_code=400, detail="Service centre not found or inactive")
+        complaint.service_centre_id = centre.id
+
+    complaint.technician_id = None
+    complaint.status = "New"
+    add_history(db, complaint, "Rejected", "New", current_user, data.note)
+    add_audit(
+        db, current_user, "COMPLAINT_REOPENED", "complaint", complaint.id,
+        f"{data.note} (centre {complaint.service_centre_id})",
+    )
+    db.commit()
+    db.refresh(complaint)
+    return complaint
+
+
+@app.get("/audit-logs", response_model=list[schemas.AuditLogOut])
+def list_audit_logs(
+    user_id: int | None = None,
+    action: str | None = None,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin")),
+):
+    query = db.query(models.AuditLog)
+    if user_id:
+        query = query.filter(models.AuditLog.user_id == user_id)
+    if action:
+        query = query.filter(models.AuditLog.action == action)
+    if entity_type:
+        query = query.filter(models.AuditLog.entity_type == entity_type)
+    if entity_id:
+        query = query.filter(models.AuditLog.entity_id == entity_id)
+    return query.order_by(models.AuditLog.id.desc()).limit(min(limit, 500)).all()

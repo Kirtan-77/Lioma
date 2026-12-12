@@ -189,3 +189,24 @@ class ComplaintHistoryOut(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class RejectRequest(BaseModel):
+    otp: str = Field(pattern=r"^\d{6}$")
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class ReopenRequest(BaseModel):
+    note: str = Field(min_length=5, max_length=500)
+    service_centre_id: int | None = None
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    user_id: int | None = None
+    action: str
+    entity_type: str
+    entity_id: int | None = None
+    details: str | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
