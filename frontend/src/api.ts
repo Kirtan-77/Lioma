@@ -58,3 +58,35 @@ export async function apiGet<T>(path: string): Promise<T> {
   }
   return res.json()
 }
+
+
+function errorMessage(data: unknown, status: number) {
+  const detail = (data as { detail?: unknown } | null)?.detail
+  if (typeof detail === "string") return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string; loc?: unknown[] }
+    const field = Array.isArray(first.loc) ? String(first.loc[first.loc.length - 1]) : ""
+    return field ? `${field}: ${first.msg ?? "invalid value"}` : (first.msg ?? "Invalid input")
+  }
+  return `Request failed (${status})`
+}
+
+export async function apiSend<T = unknown>(
+  method: "POST" | "PUT",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  let res: Response
+  try {
+    res = await apiFetch(path, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new Error("Cannot reach the server. Is the backend running?")
+  }
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(errorMessage(data, res.status))
+  return data as T
+}

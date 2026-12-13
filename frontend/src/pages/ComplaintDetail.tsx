@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { apiGet, getName, getRole } from "../api"
+import ComplaintActions from "../components/ComplaintActions"
 import { Avatar, Badge, Icon, Info } from "../components/ui"
 import type { Complaint, ComplaintHistoryItem, Page } from "../types"
 
@@ -95,6 +96,7 @@ export default function ComplaintDetail({
   const [meId, setMeId] = useState<number | null>(null)
   const [error, setError] = useState("")
   const [reloadKey, setReloadKey] = useState(0)
+    const [notice, setNotice] = useState("")
 
   useEffect(() => {
     if (complaintId === null) return
@@ -187,11 +189,20 @@ export default function ComplaintDetail({
             Created {formatDateTime(c.created_at)} · {duration(age)} ago
           </p>
         </div>
-        <div className="actions">
+                <div className="actions">
           <button className="secondary" onClick={() => setReloadKey((k) => k + 1)}>
             Refresh
           </button>
+          <ComplaintActions
+            complaint={c}
+            onDone={(message) => {
+              setNotice(message)
+              setReloadKey((k) => k + 1)
+              window.setTimeout(() => setNotice(""), 6000)
+            }}
+          />
         </div>
+        
       </div>
       <div className="complaint-grid">
         <div>
