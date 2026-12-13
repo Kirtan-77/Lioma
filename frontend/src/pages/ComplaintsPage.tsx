@@ -1,172 +1,12 @@
 import type { Modal, Page } from "../types"
+import ComplaintList from "./ComplaintList"
 import {
   Avatar,
   Badge,
   Icon,
   Info,
-  PageHeading,
-  Pagination,
 } from "../components/ui"
 
-const complaints = [
-  [
-    "LIO-CMP-2026-00125",
-    "Rahul Sharma",
-    "Lioma AirCool Pro",
-    "LAC-24-09218",
-    "Mumbai Central",
-    "Amit Patil",
-    "IN PROGRESS",
-    "orange",
-    "22 Sep",
-    "2d",
-  ],
-  [
-    "LIO-CMP-2026-00124",
-    "Ananya Mehta",
-    "Lioma PureFlow",
-    "LPF-11-44892",
-    "Ahmedabad West",
-    "Neha Singh",
-    "ASSIGNED",
-    "blue",
-    "22 Sep",
-    "5h",
-  ],
-  [
-    "LIO-CMP-2026-00123",
-    "Vikram Desai",
-    "Lioma AirCool Max",
-    "LAM-18-22810",
-    "Pune North",
-    "Unassigned",
-    "NEW",
-    "purple",
-    "21 Sep",
-    "1d",
-  ],
-  [
-    "LIO-CMP-2026-00122",
-    "Sneha Iyer",
-    "Lioma FreshAir",
-    "LFA-09-74211",
-    "Bengaluru East",
-    "Ravi Kumar",
-    "COMPLETED",
-    "green",
-    "21 Sep",
-    "1d",
-  ],
-  [
-    "LIO-CMP-2026-00121",
-    "Mohit Bansal",
-    "Lioma PureFlow+",
-    "LPF-22-88901",
-    "Delhi Central",
-    "—",
-    "REJECTED",
-    "rose",
-    "20 Sep",
-    "2d",
-  ],
-]
-
-function Complaints({
-  go,
-  modal,
-}: {
-  go: (p: Page) => void
-  modal: (m: Modal) => void
-}) {
-  return (
-    <div className="page">
-      <PageHeading
-        title="Complaints"
-        subtitle="Track and manage customer service requests"
-        action={
-          <button className="primary" onClick={() => modal("createComplaint")}>
-            <Icon name="plus" /> New complaint
-          </button>
-        }
-      />
-      <div className="stat-strip">
-        {[
-          ["All complaints", "486"],
-          ["New", "38"],
-          ["Assigned", "62"],
-          ["In progress", "142"],
-          ["Completed", "231"],
-          ["Overdue", "13"],
-        ].map((x, i) => (
-          <button className={i === 0 ? "active" : ""} key={x[0]}>
-            <span>{x[0]}</span>
-            <strong>{x[1]}</strong>
-          </button>
-        ))}
-      </div>
-      <section className="panel data-panel">
-        <div className="filters">
-          <div className="search-input">
-            <Icon name="search" />
-            <input placeholder="Search complaint, customer, mobile or serial..." />
-          </div>
-          {["Status", "Service Centre", "Technician", "Warranty", "Date"].map(
-            (f) => (
-              <button className="filter" key={f}>
-                {f}⌄
-              </button>
-            ),
-          )}
-        </div>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Complaint</th>
-                <th>Customer</th>
-                <th>Product / Serial no.</th>
-                <th>Service centre</th>
-                <th>Technician</th>
-                <th>Status</th>
-                <th>Created</th>
-                <th>Ageing</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {complaints.map((r, i) => (
-                <tr key={r[0]} onClick={() => i === 0 && go("complaint")}>
-                  <td>
-                    <strong className="blue-text">{r[0]}</strong>
-                    <small>
-                      {i === 0 ? "Low cooling performance" : "Service request"}
-                    </small>
-                  </td>
-                  <td>{r[1]}</td>
-                  <td>
-                    <strong>{r[2]}</strong>
-                    <small>{r[3]}</small>
-                  </td>
-                  <td>{r[4]}</td>
-                  <td>{r[5]}</td>
-                  <td>
-                    <Badge tone={r[7]}>{r[6]}</Badge>
-                  </td>
-                  <td>{r[8]}</td>
-                  <td>{r[9]}</td>
-                  <td>
-                    <Icon name="arrow" />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <Pagination count="1–5 of 486" />
-      </section>
-    </div>
-  )
-}
 
 function ComplaintDetail({
   go,
@@ -357,6 +197,8 @@ type ComplaintsPageProps = {
   go: (page: Page) => void
   modal: (modal: Modal) => void
   status: string
+  complaintId: number | null
+  openComplaint: (id: number) => void
 }
 
 export default function ComplaintsPage({
@@ -364,10 +206,12 @@ export default function ComplaintsPage({
   go,
   modal,
   status,
+  openComplaint,
 }: ComplaintsPageProps) {
   return detail ? (
     <ComplaintDetail go={go} modal={modal} status={status} />
   ) : (
-    <Complaints go={go} modal={modal} />
+    <ComplaintList go={go} modal={modal} openComplaint={openComplaint} />
   )
 }
+

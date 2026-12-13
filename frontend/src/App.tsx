@@ -19,6 +19,11 @@ export default function App() {
   const [notifications, setNotifications] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [status, setStatus] = useState("IN PROGRESS")
+  const [complaintId, setComplaintId] = useState<number | null>(null)
+  const openComplaint = (id: number) => {
+    setComplaintId(id)
+    setPage("complaint")
+  }
   const [toast, setToast] = useState("")
   const showToast = (message: string) => {
     setToast(message)
@@ -49,10 +54,19 @@ export default function App() {
         go={setPage}
         modal={setModal}
         status={status}
+        complaintId={complaintId}
+        openComplaint={openComplaint}
       />
     ),
     complaint: (
-      <ComplaintsPage detail go={setPage} modal={setModal} status={status} />
+      <ComplaintsPage
+        detail
+        go={setPage}
+        modal={setModal}
+        status={status}
+        complaintId={complaintId}
+        openComplaint={openComplaint}
+      />
     ),
     parts: <GenericPage page="parts" />,
     sales: <GenericPage page="sales" />,
