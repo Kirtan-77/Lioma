@@ -24,6 +24,11 @@ export default function App() {
     setComplaintId(id)
     setPage("complaint")
   }
+  const [customerId, setCustomerId] = useState<number | null>(null)
+  const openCustomer = (id: number) => {
+    setCustomerId(id)
+    setPage("customer")
+  }
   const [toast, setToast] = useState("")
   const showToast = (message: string) => {
     setToast(message)
@@ -46,8 +51,26 @@ export default function App() {
 
   const content: Record<Page, ReactNode> = {
     dashboard: <Dashboard go={setPage} />,
-    customers: <CustomersPage detail={false} go={setPage} modal={setModal} />,
-    customer: <CustomersPage detail go={setPage} modal={setModal} />,
+        customers: (
+      <CustomersPage
+        detail={false}
+        go={setPage}
+        modal={setModal}
+        customerId={customerId}
+        openCustomer={openCustomer}
+        openComplaint={openComplaint}
+      />
+    ),
+    customer: (
+      <CustomersPage
+        detail
+        go={setPage}
+        modal={setModal}
+        customerId={customerId}
+        openCustomer={openCustomer}
+        openComplaint={openComplaint}
+      />
+    ),
     complaints: (
       <ComplaintsPage
         detail={false}

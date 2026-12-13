@@ -88,3 +88,7 @@ export type ComplaintHistoryItem = {
   note: string | null
   created_at: string
 }
+
+export type CustomerDetail = Customer & {
+  serials: Serial[]
+}
