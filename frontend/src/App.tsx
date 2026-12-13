@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Header from "./components/Header"
 import ModalView from "./components/ModalView"
 import Notifications from "./components/Notifications"
@@ -10,9 +10,10 @@ import Dashboard from "./pages/Dashboard"
 import GenericPage from "./pages/GenericPage"
 import Login from "./pages/Login"
 import type { Modal, Page } from "./types"
+import { clearSession, getToken } from "./api"
 
 export default function App() {
-  const [loggedIn, setLoggedIn] = useState(false)
+  const [loggedIn, setLoggedIn] = useState(() => !!getToken())
   const [page, setPage] = useState<Page>("dashboard")
   const [modal, setModal] = useState<Modal>(null)
   const [notifications, setNotifications] = useState(false)
@@ -22,6 +23,18 @@ export default function App() {
   const showToast = (message: string) => {
     setToast(message)
     window.setTimeout(() => setToast(""), 3200)
+  }
+
+  useEffect(() => {
+    const onExpired = () => setLoggedIn(false)
+    window.addEventListener("lioma-logout", onExpired)
+    return () => window.removeEventListener("lioma-logout", onExpired)
+  }, [])
+
+  const logout = () => {
+    clearSession()
+    setLoggedIn(false)
+    setPage("dashboard")
   }
 
   if (!loggedIn) return <Login onLogin={() => setLoggedIn(true)} />
@@ -63,6 +76,7 @@ export default function App() {
         <Header
           toggleNotifications={() => setNotifications(!notifications)}
           openMenu={() => setMobileNav(true)}
+          onLogout={logout}
         />
         {content[page]}
       </main>

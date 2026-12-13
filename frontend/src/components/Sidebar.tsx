@@ -1,5 +1,6 @@
 import type { Page } from "../types"
 import { Avatar, Icon } from "./ui"
+import { getName, getRole } from "../api"
 
 const nav = [
   { label: "Dashboard", icon: "dashboard", page: "dashboard" },
@@ -70,8 +71,8 @@ export default function Sidebar({
       <div className="side-user">
         <Avatar />
         <div>
-          <strong>Arjun Kumar</strong>
-          <small>Super Administrator</small>
+          <strong>{getName()}</strong>
+          <small>{getRole()}</small>
         </div>
         <Icon name="more" />
       </div>

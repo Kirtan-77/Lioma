@@ -1,6 +1,26 @@
+import { useState, type FormEvent } from "react"
+import { login } from "../api"
 import { Icon } from "../components/ui"
 
 export default function Login({ onLogin }: { onLogin: () => void }) {
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setError("")
+    setLoading(true)
+    try {
+      await login(email.trim(), password)
+      onLogin()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong")
+    } finally {
+      setLoading(false)
+    }
+  }
   return (
     <div className="login-page">
       <section className="login-visual">
@@ -44,7 +64,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
         </div>
       </section>
       <section className="login-form-wrap">
-        <div className="login-card">
+        <form className="login-card" onSubmit={submit}>
           <div className="mobile-brand brand">
             <span className="logo-mark">L</span>
             <div>
@@ -57,25 +77,37 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           </span>
           <h2>Welcome back</h2>
           <p>Enter your credentials to access your workspace.</p>
-          <label>Email or mobile number</label>
-          <input defaultValue="admin@lioma.in" />
+          <label>Email address or mobile number</label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@lioma.in"
+            autoComplete="username"
+            required
+          />
           <div className="label-row">
             <label>Password</label>
-            <button className="link">Forgot password?</button>
+            <button className="link" type="button">Forgot password?</button>
           </div>
-          <input type="password" defaultValue="password123" />
-          <label className="check-row">
-            <input type="checkbox" defaultChecked />{" "}
-            <span>Keep me signed in on this device</span>
-          </label>
-          <button className="primary login-btn" onClick={onLogin}>
-            Sign in to LIOMA <span>→</span>
+                    <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
+          
+          {error && <p className="form-error">{error}</p>}
+          <button className="primary login-btn" type="submit" disabled={loading}>
+            {loading ? "Signing in..." : "Sign in to LIOMA"} <span>→</span>
           </button>
+
           <div className="authorized">
             <Icon name="shield" size={14} /> Authorized users only. All activity
             is monitored.
           </div>
-        </div>
+          </form>
       </section>
     </div>
   )

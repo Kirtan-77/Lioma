@@ -1,14 +1,24 @@
 import { Avatar, Icon } from "./ui"
+import { getName, getRole } from "../api"
 
 export default function Header({
   toggleNotifications,
   openMenu,
+  onLogout,
 }: {
   toggleNotifications: () => void
   openMenu: () => void
+  onLogout: () => void
 }) {
+  const name = getName()
+  const initials = name
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase()
   return (
-    <header className="topbar">
+    <header className="topbar" >
       <button className="menu-btn" onClick={openMenu}>
         <Icon name="menu" />
       </button>
@@ -24,12 +34,12 @@ export default function Header({
           <i />
         </button>
         <div className="top-profile">
-          <Avatar />
+          <Avatar text={initials} />
           <div>
-            <strong>Arjun Kumar</strong>
-            <small>Super Admin</small>
+            <strong>{name}</strong>
+            <small>{getRole()}</small>
           </div>
-          <span>⌄</span>
+          <button className="secondary" onClick={onLogout}>Logout</button>
         </div>
       </div>
     </header>
