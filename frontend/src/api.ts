@@ -42,3 +42,19 @@ export async function login(email: string, password: string) {
   const me = await apiFetch("/me")
   if (me.ok) localStorage.setItem(KEYS.name, (await me.json()).full_name)
 }
+
+export async function apiGet<T>(path: string): Promise<T> {
+  let res: Response
+  try {
+    res = await apiFetch(path)
+  } catch {
+    throw new Error("Cannot reach the server. Is the backend running?")
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(
+      typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`,
+    )
+  }
+  return res.json()
+}

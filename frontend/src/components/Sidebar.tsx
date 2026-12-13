@@ -6,7 +6,7 @@ const nav = [
   { label: "Dashboard", icon: "dashboard", page: "dashboard" },
   { section: "SERVICE" },
   { label: "Customers", icon: "users", page: "customers" },
-  { label: "Complaints", icon: "complaint", page: "complaints", count: 12 },
+  { label: "Complaints", icon: "complaint", page: "complaints"},
   { label: "Service Centres", icon: "building" },
   { label: "Technicians", icon: "tech" },
   { label: "Warranty", icon: "shield" },
@@ -63,7 +63,6 @@ export default function Sidebar({
             >
               <Icon name={item.icon!} />
               <span>{item.label}</span>
-              {item.count && <em>{item.count}</em>}
             </button>
           ),
         )}
