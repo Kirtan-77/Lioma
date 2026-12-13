@@ -79,3 +79,12 @@ export type Complaint = {
   customer: Customer
   serial: Serial
 }
+
+export type ComplaintHistoryItem = {
+  id: number
+  from_status: string | null
+  to_status: string
+  changed_by: number
+  note: string | null
+  created_at: string
+}

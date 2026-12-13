@@ -12,3 +12,5 @@
 .empty-state{padding:28px 18px;color:#7c899b;font-size:11px;text-align:center;line-height:1.6}.empty-state button{margin:12px auto 0}.kpi-card small.hint{color:#7c899b;font-weight:400}
 
 .filters select{width:auto;min-width:120px;height:34px;font-size:10px;padding:0 8px}.filters .clear-link{background:none;border:0;color:#2464d8;font-size:10px;font-weight:600;padding:0 4px}.pagination .gap{display:flex;align-items:center;padding:0 8px;font-size:9px;color:#7d8999}
+
+.timeline-dot.rose{background:#ffe7e6;color:#bd4944}.timeline-dot.gray{background:#ebeff3;color:#667386}.sla.late{background:#ffe9e7;color:#b0413b}.sla.ok{background:#e6f6ee;color:#25794f}
