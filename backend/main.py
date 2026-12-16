@@ -11,16 +11,22 @@ from audit import add_audit
 from sms import send_sms
 from fastapi.middleware.cors import CORSMiddleware
 
+import os
 import models
 import schemas
 import hashlib
 import hmac
 import secrets
 
+FRONTEND_ORIGINS = [
+    o.strip()
+    for o in os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",")
+    if o.strip()
+]
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
