@@ -23,6 +23,7 @@ FRONTEND_ORIGINS = [
     for o in os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",")
     if o.strip()
 ]
+DEMO_MODE = os.getenv("DEMO_MODE", "").lower() == "true"
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
@@ -604,7 +605,10 @@ def request_rejection_otp(
     )
     add_audit(db, current_user, "OTP_REQUESTED", "complaint", complaint.id, "Rejection OTP sent to customer")
     db.commit()
-    return {"message": "OTP sent to the customer's registered mobile", "expires_in_minutes": OTP_VALID_MINUTES}
+    response = {"message": "OTP sent to the customer's registered mobile", "expires_in_minutes": OTP_VALID_MINUTES}
+    if DEMO_MODE:
+        response["demo_otp"] = otp
+    return response
 
 
 @app.post("/complaints/{complaint_id}/reject", response_model=schemas.ComplaintOut)

@@ -287,6 +287,7 @@ function RejectModal({ complaint, close, done }: ModalProps) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const lastFour = complaint.customer.mobile.slice(-4)
+  const [demoOtp, setDemoOtp] = useState("")
 
   async function requestOtp(resend: boolean) {
     if (reason.trim().length < 10) {
@@ -297,7 +298,8 @@ function RejectModal({ complaint, close, done }: ModalProps) {
     setError("")
     setInfo("")
     try {
-      await apiSend("POST", `/complaints/${complaint.id}/reject/request-otp`)
+      const res = await apiSend<{ demo_otp?: string }>("POST", `/complaints/${complaint.id}/reject/request-otp`)
+setDemoOtp(res.demo_otp ?? "")
       setStep("otp")
       if (resend) setInfo("A new OTP has been sent")
     } catch (e) {
@@ -384,7 +386,9 @@ function RejectModal({ complaint, close, done }: ModalProps) {
           placeholder="000000"
         />
       </label>
-      <div className="otp-hint">Development mode: the OTP is printed in the backend terminal.</div>
+      <div className="otp-hint">
+  {demoOtp ? <>Demo mode: your OTP is <strong>{demoOtp}</strong></> : "The OTP has been sent to the customer's mobile."}
+</div>
       {info && <div className="info-text">{info}</div>}
       {error && <div className="form-error">{error}</div>}
       <Footer close={close} label="Verify and reject" busy={busy} danger onClick={verify} />
