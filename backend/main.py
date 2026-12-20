@@ -889,3 +889,104 @@ def dashboard_technicians(
         )
         for t in technicians
     ]
+
+@app.get("/roles")
+def list_roles(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    return [{"id": r.id, "name": r.name} for r in db.query(models.Role).order_by(models.Role.id).all()]
+
+
+@app.get("/users", response_model=list[schemas.UserListOut])
+def list_users(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    roles = {r.id: r.name for r in db.query(models.Role).all()}
+    centres = {c.id: c.name for c in db.query(models.ServiceCentre).all()}
+    users = db.query(models.User).order_by(models.User.id).all()
+    return [
+        schemas.UserListOut(
+            id=u.id,
+            full_name=u.full_name,
+            email=u.email,
+            mobile=u.mobile,
+            role_id=u.role_id,
+            role_name=roles.get(u.role_id, ""),
+            is_active=u.is_active,
+            service_centre_id=u.service_centre_id,
+            service_centre_name=centres.get(u.service_centre_id),
+        )
+        for u in users
+    ]
+
+
+@app.put("/users/{user_id}", response_model=schemas.UserOut)
+def update_user(
+    user_id: int,
+    data: schemas.UserUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("Super Admin", "System Admin")),
+):
+    target = db.query(models.User).filter(models.User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    current_role = db.query(models.Role).filter(models.Role.id == current_user.role_id).first()
+    target_role = db.query(models.Role).filter(models.Role.id == target.role_id).first()
+    if (
+        current_role.name == "System Admin"
+        and target_role.name in ("Super Admin", "System Admin")
+        and target.id != current_user.id
+    ):
+        raise HTTPException(status_code=403, detail="System Admin cannot change this user")
+
+    fields = data.model_fields_set
+    changes = []
+
+    if "full_name" in fields and data.full_name and data.full_name.strip():
+        target.full_name = data.full_name.strip()
+        changes.append("name")
+
+    if "mobile" in fields and data.mobile and data.mobile != target.mobile:
+        clash = db.query(models.User).filter(
+            models.User.mobile == data.mobile, models.User.id != target.id
+        ).first()
+        if clash:
+            raise HTTPException(status_code=400, detail="Mobile already registered")
+        target.mobile = data.mobile
+        changes.append("mobile")
+
+    if "service_centre_id" in fields:
+        needs_centre = target_role.name in ("Service Centre Admin", "Technician")
+        if not needs_centre:
+            raise HTTPException(status_code=400, detail="This role cannot belong to a service centre")
+        centre = db.query(models.ServiceCentre).filter(
+            models.ServiceCentre.id == data.service_centre_id,
+            models.ServiceCentre.is_active == True,
+        ).first()
+        if not centre:
+            raise HTTPException(status_code=400, detail="Service centre not found or inactive")
+        target.service_centre_id = data.service_centre_id
+        changes.append("service centre")
+
+    if "password" in fields and data.password:
+        target.password_hash = hash_password(data.password)
+        changes.append("password reset")
+
+    if "is_active" in fields and data.is_active is not None and data.is_active != target.is_active:
+        if target.id == current_user.id and data.is_active is False:
+            raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
+        target.is_active = data.is_active
+        add_audit(
+            db, current_user,
+            "USER_ACTIVATED" if data.is_active else "USER_DEACTIVATED",
+            "user", target.id, f"Role: {target_role.name}",
+        )
+
+    if changes:
+        add_audit(db, current_user, "USER_UPDATED", "user", target.id, ", ".join(changes))
+    db.commit()
+    db.refresh(target)
+    return target

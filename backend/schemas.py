@@ -250,3 +250,22 @@ class TechnicianStats(BaseModel):
     open_count: int
     completed_count: int
     avg_turnaround_hours: float | None = None
+
+class UserListOut(BaseModel):
+    id: int
+    full_name: str
+    email: EmailStr
+    mobile: str
+    role_id: int
+    role_name: str
+    is_active: bool
+    service_centre_id: int | None = None
+    service_centre_name: str | None = None
+
+
+class UserUpdate(BaseModel):
+    full_name: str | None = None
+    mobile: str | None = Field(default=None, pattern=r"^[6-9]\d{9}$")
+    is_active: bool | None = None
+    service_centre_id: int | None = None
+    password: str | None = Field(default=None, min_length=8)

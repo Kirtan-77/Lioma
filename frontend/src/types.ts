@@ -1,6 +1,16 @@
-export type Page = "dashboard" | "customers" | "customer" | "complaints" | "complaint" | "parts" | "sales" | "reports" | "users" | "audit"
+export type Page =
+  | "dashboard"
+  | "customers"
+  | "customer"
+  | "complaints"
+  | "complaint"
+  | "centres"
+  | "technicians"
+  | "products"
+  | "users"
+  | "audit"
 
-export type Modal = "createComplaint" | "assign" | "status" | "reject" | "otp" | "visit" | "addCustomer" | null
+export type Modal = "createComplaint" | null
 export type DashboardSummary = {
   total: number
   pending: number

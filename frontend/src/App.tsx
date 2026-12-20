@@ -1,24 +1,28 @@
 import { useEffect, useState, type ReactNode } from "react"
 import Header from "./components/Header"
-import ModalView from "./components/ModalView"
-import Notifications from "./components/Notifications"
+import NewComplaintModal from "./components/NewComplaintModal"
 import Sidebar from "./components/Sidebar"
 import { Icon } from "./components/ui"
 import ComplaintsPage from "./pages/ComplaintsPage"
 import CustomersPage from "./pages/CustomersPage"
 import Dashboard from "./pages/Dashboard"
-import GenericPage from "./pages/GenericPage"
 import Login from "./pages/Login"
+import ServiceCentresPage from "./pages/ServiceCentresPage"
+import TechnicianHome from "./pages/TechnicianHome"
+import TechniciansPage from "./pages/TechniciansPage"
+import UsersPage from "./pages/UsersPage"
+import AuditLogsPage from "./pages/AuditLogsPage"
+import ProductsPage from "./pages/ProductsPage"
+import WorkspacePage from "./pages/WorkspacePage"
 import type { Modal, Page } from "./types"
-import { clearSession, getToken } from "./api"
+import { clearSession, getRole, getToken } from "./api"
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getToken())
   const [page, setPage] = useState<Page>("dashboard")
   const [modal, setModal] = useState<Modal>(null)
-  const [notifications, setNotifications] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
-  const [status, setStatus] = useState("IN PROGRESS")
+  const [status] = useState("IN PROGRESS")
   const [complaintId, setComplaintId] = useState<number | null>(null)
   const openComplaint = (id: number) => {
     setComplaintId(id)
@@ -49,8 +53,14 @@ export default function App() {
 
   if (!loggedIn) return <Login onLogin={() => setLoggedIn(true)} />
 
+  const homeFor = (role: string): ReactNode => {
+    if (role === "Technician") return <TechnicianHome openComplaint={openComplaint} />
+    if (role === "Dealer/Distributor" || role === "Salesman") return <WorkspacePage />
+    return <Dashboard go={setPage} />
+  }
+
   const content: Record<Page, ReactNode> = {
-    dashboard: <Dashboard go={setPage} />,
+    dashboard: homeFor(getRole()),
         customers: (
       <CustomersPage
         detail={false}
@@ -91,11 +101,11 @@ export default function App() {
         openComplaint={openComplaint}
       />
     ),
-    parts: <GenericPage page="parts" />,
-    sales: <GenericPage page="sales" />,
-    reports: <GenericPage page="reports" />,
-    users: <GenericPage page="users" />,
-    audit: <GenericPage page="audit" />,
+    centres: <ServiceCentresPage toast={showToast} />,
+    technicians: <TechniciansPage go={setPage} />,
+    products: <ProductsPage openCustomer={openCustomer} toast={showToast} />,
+    users: <UsersPage toast={showToast} />,
+    audit: <AuditLogsPage />,
   }
 
   return (
@@ -110,29 +120,19 @@ export default function App() {
         <div className="mobile-overlay" onClick={() => setMobileNav(false)} />
       )}
       <main>
-        <Header
-          toggleNotifications={() => setNotifications(!notifications)}
-          openMenu={() => setMobileNav(true)}
-          onLogout={logout}
-        />
+        <Header openMenu={() => setMobileNav(true)} onLogout={logout} />
         {content[page]}
       </main>
-      {notifications && (
-        <>
-          <div
-            className="drawer-overlay"
-            onClick={() => setNotifications(false)}
-          />
-          <Notifications close={() => setNotifications(false)} />
-        </>
+      {modal === "createComplaint" && (
+        <NewComplaintModal
+          close={() => setModal(null)}
+          created={(id, number) => {
+            setModal(null)
+            showToast(`Complaint ${number} created`)
+            openComplaint(id)
+          }}
+        />
       )}
-      <ModalView
-        type={modal}
-        close={() => setModal(null)}
-        next={setModal}
-        setStatus={setStatus}
-        toast={showToast}
-      />
       {toast && (
         <div className="toast">
           <span>

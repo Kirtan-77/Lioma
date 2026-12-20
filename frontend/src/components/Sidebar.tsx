@@ -1,27 +1,44 @@
 import type { Page } from "../types"
 import { Avatar, Icon } from "./ui"
 import { getName, getRole } from "../api"
+import { initials } from "./Modal"
 
-const nav = [
-  { label: "Dashboard", icon: "dashboard", page: "dashboard" },
-  { section: "SERVICE" },
-  { label: "Customers", icon: "users", page: "customers" },
-  { label: "Complaints", icon: "complaint", page: "complaints"},
-  { label: "Service Centres", icon: "building" },
-  { label: "Technicians", icon: "tech" },
-  { label: "Warranty", icon: "shield" },
-  { section: "INVENTORY" },
-  { label: "Spare Parts", icon: "box", page: "parts" },
-  { label: "Stock", icon: "stock" },
-  { section: "SALES" },
-  { label: "Dealers", icon: "store" },
-  { label: "Sales Orders", icon: "cart", page: "sales" },
-  { label: "Sales Targets", icon: "target" },
-  { section: "INSIGHTS" },
-  { label: "Reports", icon: "report", page: "reports" },
-  { label: "Users", icon: "users", page: "users" },
-  { label: "Audit Logs", icon: "clock", page: "audit" },
+type Item = { label: string; icon: string; page: Page; roles: string[] }
+
+const ADMINS = ["Super Admin", "System Admin"]
+const STAFF = [...ADMINS, "Service Centre Admin"]
+
+const SECTIONS: { title: string | null; items: Item[] }[] = [
+  {
+    title: null,
+    items: [
+      { label: "Dashboard", icon: "dashboard", page: "dashboard", roles: [...STAFF, "Dealer/Distributor", "Salesman"] },
+      { label: "My jobs", icon: "tech", page: "dashboard", roles: ["Technician"] },
+    ],
+  },
+  {
+    title: "SERVICE",
+    items: [
+      { label: "Customers", icon: "users", page: "customers", roles: [...STAFF, "Technician"] },
+      { label: "Complaints", icon: "complaint", page: "complaints", roles: [...STAFF, "Technician"] },
+      { label: "Service Centres", icon: "building", page: "centres", roles: ADMINS },
+      { label: "Technicians", icon: "tech", page: "technicians", roles: STAFF },
+      { label: "Products & Warranty", icon: "box", page: "products", roles: [...STAFF, "Technician"] },
+    ],
+  },
+  {
+    title: "ADMIN",
+    items: [
+      { label: "Users", icon: "users", page: "users", roles: ADMINS },
+      { label: "Audit Logs", icon: "clock", page: "audit", roles: ["Super Admin"] },
+    ],
+  },
 ]
+
+const ACTIVE_FOR: Partial<Record<Page, Page>> = {
+  customer: "customers",
+  complaint: "complaints",
+}
 
 export default function Sidebar({
   page,
@@ -34,6 +51,8 @@ export default function Sidebar({
   mobileOpen: boolean
   close: () => void
 }) {
+  const role = getRole()
+  const current = ACTIVE_FOR[page] ?? page
   return (
     <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
       <div className="side-brand brand">
@@ -47,33 +66,35 @@ export default function Sidebar({
         </button>
       </div>
       <nav>
-        {nav.map((item, i) =>
-          item.section ? (
-            <div className="nav-section" key={i}>
-              {item.section}
+        {SECTIONS.map((section) => {
+          const items = section.items.filter((i) => i.roles.includes(role))
+          if (items.length === 0) return null
+          return (
+            <div key={section.title ?? "main"}>
+              {section.title && <div className="nav-section">{section.title}</div>}
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  className={item.page === current ? "active" : ""}
+                  onClick={() => {
+                    setPage(item.page)
+                    close()
+                  }}
+                >
+                  <Icon name={item.icon} />
+                  <span>{item.label}</span>
+                </button>
+              ))}
             </div>
-          ) : (
-            <button
-              key={item.label}
-              className={item.page === page ? "active" : ""}
-              onClick={() => {
-                if (item.page) setPage(item.page as Page)
-                close()
-              }}
-            >
-              <Icon name={item.icon!} />
-              <span>{item.label}</span>
-            </button>
-          ),
-        )}
+          )
+        })}
       </nav>
       <div className="side-user">
-        <Avatar />
+        <Avatar text={initials(getName())} />
         <div>
           <strong>{getName()}</strong>
-          <small>{getRole()}</small>
+          <small>{role}</small>
         </div>
-        <Icon name="more" />
       </div>
     </aside>
   )

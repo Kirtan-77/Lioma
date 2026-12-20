@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { login } from "../api"
 import { Icon } from "../components/ui"
 
@@ -8,6 +8,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  useEffect(() => {
+  const api = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000"
+  fetch(`${api}/`, { mode: "no-cors" }).catch(() => {})
+}, [])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -112,8 +116,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     )}
   </button>
 </div>
-
-
           {error && <p className="form-error">{error}</p>}
           <button className="primary login-btn" type="submit" disabled={loading}>
             {loading ? "Signing in..." : "Sign in to LIOMA"} <span>→</span>

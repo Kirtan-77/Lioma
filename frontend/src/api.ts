@@ -31,7 +31,7 @@ export async function login(email: string, password: string) {
       body: new URLSearchParams({ username: email, password }),
     })
   } catch {
-    throw new Error("Cannot reach the server. Is the backend running?")
+    throw new Error("The server is waking up (free hosting). Please wait about a minute and press Sign in again.")
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -48,7 +48,7 @@ export async function apiGet<T>(path: string): Promise<T> {
   try {
     res = await apiFetch(path)
   } catch {
-    throw new Error("Cannot reach the server. Is the backend running?")
+    throw new Error("The server is waking up (free hosting). Please wait about a minute and press Sign in again.")
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
@@ -84,7 +84,7 @@ export async function apiSend<T = unknown>(
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new Error("Cannot reach the server. Is the backend running?")
+    throw new Error("The server is waking up (free hosting). Please wait about a minute and press Sign in again.")
   }
   const data = await res.json().catch(() => null)
   if (!res.ok) throw new Error(errorMessage(data, res.status))

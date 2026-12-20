@@ -164,9 +164,11 @@ export default function ComplaintList({
         title="Complaints"
         subtitle="Track and manage customer service requests"
         action={
-          <button className="primary" onClick={() => modal("createComplaint")}>
-            <Icon name="plus" /> New complaint
-          </button>
+          role !== "Technician" ? (
+            <button className="primary" onClick={() => modal("createComplaint")}>
+              <Icon name="plus" /> New complaint
+            </button>
+          ) : undefined
         }
       />
       <div className="stat-strip">
